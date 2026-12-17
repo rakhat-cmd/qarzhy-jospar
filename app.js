@@ -62,8 +62,8 @@ function save() { localStorage.setItem(KEY, JSON.stringify(S)); }
 const $ = (s, r = document) => r.querySelector(s);
 const uid = () => Math.random().toString(36).slice(2, 9);
 const nf = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 0 });
-const fmt = n => nf.format(Math.round(n || 0)) + ' ₸';
-const fmtS = n => (n > 0 ? '+' : n < 0 ? '−' : '') + nf.format(Math.abs(Math.round(n || 0))) + ' ₸';
+const fmt = n => nf.format(Math.round(n || 0)) + '\u00a0₸';
+const fmtS = n => (n > 0 ? '+' : n < 0 ? '−' : '') + nf.format(Math.abs(Math.round(n || 0))) + '\u00a0₸';
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const ico = (n, cls = '') => `<svg class="${cls}"><use href="#i-${n}"/></svg>`;
 const sum = (a, f = x => x.amount) => a.reduce((s, x) => s + (Number(f(x)) || 0), 0);
@@ -167,19 +167,47 @@ function simulate(factor) {
 }
 
 /* ── Рендер ── */
+let shown = null;   // соңғы салынған бөлім
 function render() {
   document.querySelectorAll('.tab').forEach(b => b.classList.toggle('on', b.dataset.tab === tab));
   const app = $('#app');
-  app.innerHTML = `<div class="view">${({ home: vHome, spend: vSpend, debt: vDebt, plan: vPlan })[tab]()}</div>`;
+  app.innerHTML = `<div class="view${shown === tab ? '' : ' enter'}">${({ home: vHome, spend: vSpend, debt: vDebt, plan: vPlan })[tab]()}</div>`;
+  if (shown === null) roll($('.hero .big .n'));
+  shown = tab;
 }
 
-function topBar() {
+/* Қосымша ашылғанда басты санның цифрлары айналып шығады (бір рет) */
+function roll(el) {
+  if (!el || !el.animate || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  const text = el.textContent;
+  let k = 0, left = 0;
+  el.setAttribute('aria-label', text); el.textContent = '';
+  for (const ch of text) {
+    if (!/\d/.test(ch)) { el.append(ch); continue; }
+    const box = document.createElement('span'), strip = document.createElement('span'), n = 10 + Number(ch);
+    box.className = 'od'; box.setAttribute('aria-hidden', 'true');
+    for (let i = 0; i <= n; i++) { const d = document.createElement('i'); d.textContent = i % 10; strip.append(d); }
+    box.append(strip); el.append(box); left++;
+    strip.animate([{ transform: 'translateY(0)' }, { transform: `translateY(-${n * 1.2}em)` }],
+      { duration: 700 + 70 * k++, easing: 'cubic-bezier(.23,1,.32,1)', fill: 'forwards' })
+      .onfinish = () => { if (!--left) { el.textContent = text; el.removeAttribute('aria-label'); } };
+  }
+}
+
+function topBar(title) {
   const n = S.name.trim();
   return `<div class="top">
-    <div class="avatar" aria-hidden="true">${esc((n[0] || 'Ж').toUpperCase())}</div>
-    <div class="hello">Сәлем${n ? ', <b>' + esc(n) + '</b>' : ''}!</div>
+    ${title ? `<h1>${title}</h1>` : `<div class="hello">Сәлем${n ? ', <b>' + esc(n) + '</b>' : ''}!</div>`}
     <div class="spacer"></div>
     <button class="icon-btn" data-act="settings" aria-label="Баптау">${ico('settings')}</button>
+  </div>`;
+}
+
+function hero(label, value, note) {
+  return `<div class="hero">
+    <div class="label">${label}</div>
+    <div class="big num"><span class="n">${value}</span><small>₸</small></div>
+    <div class="note num">${note}</div>
   </div>`;
 }
 
@@ -205,7 +233,7 @@ function goalPanel() {
       const mm = left / pace;
       const at = addMonths(Math.ceil(mm));
       paceTxt = mm <= mLeft
-        ? `<br>Соңғы 30 күндегі қарқынмен (${fmt(pace)}/ай) <b>${monthLoc(at.y, at.m)}</b> жетесің — үлгересің.`
+        ? `<br>Соңғы 30 күндегі қарқынмен (${fmt(pace)}/ай) <b>${monthLoc(at.y, at.m)}</b> жетесің, үлгересің.`
         : `<br>Соңғы 30 күндегі қарқын (${fmt(pace)}/ай) жетпейді: <b>${monthLoc(at.y, at.m)}</b> ғана жетесің.`;
     }
     hint = `<div class="hint ${pace && left / pace > mLeft ? 'warn' : ''}">Мерзімге үлгеру үшін айына <b>${fmt(perM)}</b> (аптасына ${fmt(perW)}) салу керек.${paceTxt}</div>`;
@@ -233,12 +261,18 @@ function feed(limit) {
   ].sort((a, b) => (b.date || '').localeCompare(a.date || '') || 0);
   return limit ? all.slice(0, limit) : all;
 }
-function feedList(items, withDel) {
+function feedList(items, withDel, byDay) {
   if (!items.length) return `<div class="empty">Әзірге ештеңе жоқ. Төмендегі батырмалармен бірінші жазбаңды қос.</div>`;
-  return `<div class="list">${items.map(x => `
+  let day = null;
+  const dayHead = x => {
+    if (!byDay || x.date === day) return '';
+    day = x.date;
+    return `<div class="day"><span>${dLabel(x.date)}</span><span class="num">${fmtS(sum(items.filter(i => i.date === x.date)))}</span></div>`;
+  };
+  return `<div class="list">${items.map(x => `${dayHead(x)}
     <div class="item">
       <div class="ii">${ico(x.icon)}</div>
-      <div class="it"><b>${esc(x.title)}</b><span>${esc(x.sub)} · ${dLabel(x.date)}</span></div>
+      <div class="it"><b>${esc(x.title)}</b><span>${esc(x.sub)}${byDay ? '' : ' · ' + dLabel(x.date)}</span></div>
       <div class="ia num ${x.k === 'e' && x.amount >= 0 ? 'pos' : 'neg'}">${fmtS(x.amount)}</div>
       ${withDel ? `<button class="del" data-act="del" data-k="${x.k}" data-id="${x.id}" aria-label="Өшіру">${ico('trash')}</button>` : ''}
     </div>`).join('')}</div>`;
@@ -250,18 +284,14 @@ function vHome() {
     const b = walletBal(w);
     const n = S.entries.filter(e => e.walletId === w.id).length;
     return `<button class="wcard h${(w.hue || 0) % HUES}" data-act="wallet" data-id="${w.id}">
-      ${w.goal ? '<span class="tag">Мақсатқа</span>' : '<span class="tag">Әмиян</span>'}
+      ${w.goal ? '<span class="tag">Мақсатқа</span>' : ''}
       <span class="w-name">${esc(w.name)}</span>
       <span class="w-bal num">${fmt(b)}</span>
       <span class="w-foot">${n} жазба</span>
     </button>`;
   }).join('');
   return `${topBar()}
-  <div class="hero">
-    <div class="label">Жалпы жинақ</div>
-    <div class="big num">${nf.format(Math.round(total))}<small>₸</small></div>
-    <span class="chip ${mi >= 0 ? 'pos' : 'neg'} num">${ico(mi >= 0 ? 'trend' : 'down')} ${fmtS(mi)} осы айда</span>
-  </div>
+  ${hero('Жалпы жинақ', nf.format(Math.round(total)), mi ? `осы айда ${fmtS(mi)}` : 'осы айда салынған ақша жоқ')}
 
   <div class="sec-head"><h2>Әмияндар</h2><button class="link" data-act="wallet-new">Қосу ${ico('plus')}</button></div>
   <div class="cards">${cards}
@@ -269,22 +299,17 @@ function vHome() {
   </div>
 
   <div class="panel">
-    <h3>Жылдам әрекеттер</h3>
     <div class="qa">
       <button data-act="in"><span class="ic">${ico('plus')}</span>Салдым</button>
       <button data-act="out"><span class="ic">${ico('minus')}</span>Алдым</button>
       <button data-act="spend"><span class="ic">${ico('bag')}</span>Шығын</button>
-      <button data-act="pay"><span class="ic">${ico('card')}</span>Қарыз төлеу</button>
-      <button data-act="goal"><span class="ic">${ico('target')}</span>Мақсат</button>
-      <button data-act="go" data-tab="plan"><span class="ic">${ico('calendar')}</span>Жоспар</button>
-      <button data-act="wallet-help"><span class="ic">${ico('wallet')}</span>Wallet</button>
-      <button data-act="settings"><span class="ic">${ico('settings')}</span>Баптау</button>
+      <button data-act="pay"><span class="ic">${ico('card')}</span>Төледім</button>
     </div>
   </div>
 
   ${goalPanel()}
 
-  <div class="sec-head"><h2>Соңғы операциялар</h2><button class="link" data-act="all">Барлығы ${ico('arrow')}</button></div>
+  <div class="sec-head"><h2>Соңғы операциялар</h2><button class="link" data-act="all">Барлығы</button></div>
   <div class="panel" style="margin-top:0;padding-top:8px;padding-bottom:8px">${feedList(feed(6), false)}</div>`;
 }
 
@@ -300,7 +325,7 @@ function donut(parts) {
   }).join('');
   return `<div class="donut"><svg viewBox="0 0 132 132" role="img" aria-label="Санаттар бойынша шығын">
     <circle r="${R}" cx="66" cy="66" stroke="rgba(255,255,255,.06)" stroke-width="18"/>${segs}
-    <text x="66" y="62" text-anchor="middle" fill="#9EABD3" font-size="11" font-weight="700" stroke="none">осы ай</text>
+    <text x="66" y="62" text-anchor="middle" fill="#AEB6D0" font-size="12" font-weight="700" stroke="none">осы ай</text>
     <text x="66" y="80" text-anchor="middle" fill="#fff" font-size="15" font-weight="800" stroke="none">${nf.format(Math.round(total / 1000))}к</text>
   </svg></div>`;
 }
@@ -318,13 +343,11 @@ function vSpend() {
   // соңғы 7 күннің орташасы (лимит санаттары)
   const w7 = new Date(); w7.setDate(w7.getDate() - 6);
   const avg7 = sum(S.expenses.filter(e => e.date >= w7.toISOString().slice(0, 10) && S.limit.cats.includes(e.cat))) / 7;
-  const items = feed().filter(x => x.k === 'x').slice(0, 30);
-  return `${topBar()}
-  <div class="hero">
-    <div class="label">Осы айдағы шығын</div>
-    <div class="big num">${nf.format(Math.round(mTotal))}<small>₸</small></div>
-    <span class="chip num">${ico('bolt')} ${limCats || 'лимит'} · орташа ${fmt(avg7)}/күн</span>
-  </div>
+  const all = feed().filter(x => x.k === 'x');
+  // соңғы 30 шығын; соңғы күн жартылай кесілмесін (әйтпесе күн сомасы қате шығады)
+  const items = all.filter((x, i) => i < 30 || x.date === all[29].date);
+  return `${topBar('Шығын')}
+  ${hero('Осы айдағы шығын', nf.format(Math.round(mTotal)), `${limCats || 'лимит'}: 7 күндегі орташа ${fmt(avg7)}/күн`)}
 
   <div class="panel">
     <div class="row-between" style="color:var(--text)"><b>Бүгінгі лимит: ${esc(limCats)}</b><b class="num">${fmt(todayLim)} / ${fmt(lim)}</b></div>
@@ -343,8 +366,8 @@ function vSpend() {
     </div>` : '<div class="empty">Осы айда шығын жазылмаған.</div>'}
   </div>
 
-  <div class="sec-head"><h2>Шығындар</h2></div>
-  <div class="panel" style="margin-top:0;padding-top:8px;padding-bottom:8px">${feedList(items, true)}</div>`;
+  <div class="sec-head"><h2>Шығындар</h2>${items.length < all.length ? `<button class="link" data-act="all">Барлығы</button>` : ''}</div>
+  <div class="panel" style="margin-top:0;padding-top:8px;padding-bottom:8px">${feedList(items, true, true)}</div>`;
 }
 
 function vDebt() {
@@ -353,6 +376,7 @@ function vDebt() {
   const totalKnown = sum(S.debts.filter(d => d.balance != null), d => d.balance);
   const monthly = sum(S.debts.filter(d => d.balance == null || d.balance > 0), d => d.monthly);
   const unknownN = S.debts.filter(d => d.balance == null).length;
+  const allUnknown = unknownN > 0 && unknownN === S.debts.length;
   const lastI = Math.max(-1, ...Object.values(sch.finish));
   const free = lastI >= 0 && !unknownN ? addMonths(lastI) : null;
   const cards = order.map((d, idx) => {
@@ -365,25 +389,24 @@ function vDebt() {
     return `<div class="panel debt ${d.mfo ? 'mfo' : ''}">
       <div class="dh">
         <div class="ii">${ico('card')}</div>
-        <div class="dt"><b>${esc(d.name)}${idx === 0 && !closed ? '<span class="prio">1-кезек</span>' : ''}</b>
-          <span class="sub">${closed ? 'Жабылды ✓' : d.mfo ? 'МФО — бірінші жабу керек' : 'Банк несиесі'}</span></div>
+        <div class="dt"><b>${esc(d.name)}${idx === 0 && !closed ? '<span class="prio">бірінші жап</span>' : ''}</b>
+          <span class="sub">${closed ? 'Жабылды' : (d.mfo ? 'МФО' : 'Банк несиесі') + (d.balance == null ? `, айына ${fmt(d.monthly)}` : '')}</span></div>
         <button class="icon-btn" style="background:rgba(255,255,255,.06);border-color:var(--line)" data-act="debt-edit" data-id="${d.id}" aria-label="Өзгерту">${ico('pencil')}</button>
       </div>
-      <div class="bar thin green"><i style="width:${pct}%"></i></div>
+      ${d.balance == null ? '' : `<div class="bar thin green"><i style="width:${pct}%"></i></div>
       <div class="grid3 num">
-        <div><span>Қалдық</span><b>${d.balance == null ? '?' : fmt(d.balance)}</b></div>
+        <div><span>Қалдық</span><b>${fmt(d.balance)}</b></div>
         <div><span>Айына</span><b>${fmt(d.monthly)}</b></div>
-        <div><span>Жабылады</span><b>${closed ? '✓' : d.balance == null ? '—' : at ? MONTHS[at.m].slice(0, 3) + ' ' + String(at.y).slice(2) : '4+ жыл'}</b></div>
-      </div>
-      ${d.balance == null ? `<div class="hint warn">Қалдығы белгісіз. Kaspi / МФО қосымшасынан қарап, «Өзгерту» арқылы жаз.</div>` : ''}
-      ${closed ? '' : `<div class="btns"><button class="btn sm" data-act="pay" data-id="${d.id}">${ico('check')} Төледім</button></div>`}
+        <div><span>Жабылады</span><b>${closed ? '✓' : at ? MONTHS[at.m].slice(0, 3) + ' ' + String(at.y).slice(2) : '4+ жыл'}</b></div>
+      </div>`}
+      ${closed ? '' : `<div class="btns">${d.balance == null ? `<button class="btn sm" data-act="debt-edit" data-id="${d.id}">Қалдығын жазу</button>` : ''}<button class="btn sm ${d.balance == null ? 'ghost' : ''}" data-act="pay" data-id="${d.id}">Төледім</button></div>`}
     </div>`;
   }).join('');
 
   const known = sch.known;
   const table = known.length && sch.rows.length ? `<div class="panel">
     <h3>Өтеу кестесі</h3>
-    <div class="sub" style="margin-bottom:10px">Жабылған қарыздың төлемі келесі кезектегі қарызға ауысады («қар кесегі» әдісі).</div>
+    <div class="sub" style="margin-bottom:10px">Бір қарыз жабылса, оның төлемі келесісіне қосылады.</div>
     <div class="scroll-x"><table class="sched num">
       <thead><tr><th>Ай</th>${known.map(d => `<th>${esc(d.name)}</th>`).join('')}</tr></thead>
       <tbody>${sch.rows.slice(0, 18).map(r => { const a = addMonths(r.i); return `<tr><td>${MONTHS[a.m].slice(0, 3)} ${String(a.y).slice(2)}</td>${known.map(d => {
@@ -393,30 +416,28 @@ function vDebt() {
     </table></div>
   </div>` : '';
 
-  return `${topBar()}
-  <div class="hero">
-    <div class="label">Жалпы қарыз</div>
-    <div class="big num">${nf.format(Math.round(totalKnown))}<small>₸</small></div>
-    <span class="chip num">${ico('calendar')} айына ${fmt(monthly)}${free ? ' · соңғы төлем ' + monthLoc(free.y, free.m) : ''}</span>
-  </div>
-  ${unknownN ? `<div class="hint warn" style="margin-top:14px">${unknownN} қарыздың қалдығы белгісіз — жалпы сомаға кірмеді.</div>` : ''}
+  return `${topBar('Қарыз')}
+  ${allUnknown
+    ? hero('Қарызға айына', nf.format(monthly), `${unknownN} қарыздың қалдығы жазылмаған, сондықтан жалпы сома шықпайды`)
+    : hero('Жалпы қарыз', nf.format(Math.round(totalKnown)), `айына ${fmt(monthly)}${free ? ', соңғы төлем ' + monthLoc(free.y, free.m) : ''}${unknownN ? `<br>${unknownN} қарыздың қалдығы жазылмаған, сомаға кірмеді` : ''}`)}
   <div class="sec-head"><h2>Қарыздар</h2><button class="link" data-act="debt-new">Қосу ${ico('plus')}</button></div>
   ${cards || `<div class="panel"><div class="empty">Қарыз жазылмаған. «Қосу» батырмасын бас.</div></div>`}
   ${table}`;
 }
 
 function vPlan() {
-  const rows = (list, kind) => list.map(x => `<div class="field-row">
+  const rows = (list, kind) => list.map(x => `<div class="field-row ${kind}">
       <input class="name" type="text" value="${esc(x.name)}" data-edit="${kind}" data-id="${x.id}" data-f="name" aria-label="Атауы">
       ${kind === 'income' ? `<button class="toggle-mini ${x.unsure ? 'on' : ''}" data-act="unsure" data-id="${x.id}" title="Ай сайын түсетіні белгісіз">${x.unsure ? 'тұрақсыз' : 'тұрақты'}</button>` : ''}
       <input class="amt num" type="text" inputmode="numeric" value="${nf.format(x.amount || 0)}" data-edit="${kind}" data-id="${x.id}" data-f="amount" aria-label="Сома">
       <button class="del" data-act="row-del" data-kind="${kind}" data-id="${x.id}" aria-label="Өшіру" style="background:none;border:0;color:var(--faint);width:36px;height:36px;cursor:pointer">${ico('x')}</button>
     </div>`).join('');
   const debtM = sum(S.debts.filter(d => d.balance == null || d.balance > 0), d => d.monthly);
+  const planFree = sum(S.income) - sum(S.fixed) - debtM;
   const scen = [
     { name: 'Бәрі түседі', f: 1 },
-    { name: 'Тұрақсыз табыс — жартысы', f: 0.5 },
-    { name: 'Тұрақсыз табыс — жоқ', f: 0 },
+    { name: 'Тұрақсыздың жартысы түседі', f: 0.5 },
+    { name: 'Тұрақсыз табыс түспейді', f: 0 },
   ].map(s => {
     const r = simulate(s.f);
     const g = S.goal;
@@ -435,24 +456,19 @@ function vPlan() {
     return `<div class="sc"><div class="sct"><span>${s.name}</span>${badge}</div>
       <dl class="num">
         <dt>Табыс</dt><dd>${fmt(r.inc)}</dd>
-        <dt>Міндетті шығын</dt><dd>−${nf.format(r.fix)} ₸</dd>
-        <dt>Қарыз төлемі (1-ай)</dt><dd>−${nf.format(Math.round(r.debt))} ₸</dd>
+        <dt>Шығын мен қарыз</dt><dd>${fmtS(-(r.fix + r.debt))}</dd>
         <dt>Жинаққа қалады</dt><dd style="color:${r.firstFree >= 0 ? 'var(--green)' : '#FFB3BC'}">${fmtS(r.firstFree)}</dd>
         ${Math.round(r.lastFree) !== Math.round(r.firstFree) ? `<dt>Қарыз жабылған соң</dt><dd style="color:${r.lastFree >= 0 ? 'var(--green)' : '#FFB3BC'}">${fmtS(r.lastFree)}</dd>` : ''}
         <dt>${esc(S.goal.name || 'Мақсат')}</dt><dd>${txt}</dd>
       </dl></div>`;
   }).join('');
 
-  return `${topBar()}
-  <div class="hero">
-    <div class="label">Айлық жоспар</div>
-    <div class="big num">${fmtS(sum(S.income) - sum(S.fixed) - debtM)}</div>
-    <span class="chip">${ico('calendar')} табыс − шығын − қарыз, айына</span>
-  </div>
+  return `${topBar('Жоспар')}
+  ${hero('Айына қалатын ақша', fmtS(planFree).replace('\u00a0₸', ''), S.income.some(x => x.unsure) ? 'тұрақсыз табыс толық түссе' : 'табыстан шығын мен қарызды шегергенде')}
 
   <div class="panel">
     <h3>Табыс, айына</h3>
-    <div class="sub" style="margin-bottom:6px">Ай сайын түсетіні белгісіз табысты «тұрақсыз» деп белгіле — сценарийлер соған қарап есептейді.</div>
+    <div class="sub" style="margin-bottom:6px">Ай сайын түсе бермейтін табысты «тұрақсыз» деп белгіле.</div>
     ${rows(S.income, 'income') || '<div class="empty">Табыс жазылмаған.</div>'}
     <button class="link" data-act="row-add" data-kind="income">${ico('plus')} Табыс қосу</button>
     <div class="total-row num"><span>Барлығы</span><span>${fmt(sum(S.income))}</span></div>
@@ -460,15 +476,15 @@ function vPlan() {
 
   <div class="panel">
     <h3>Міндетті шығын, айына</h3>
-    <div class="sub" style="margin-bottom:6px">Қарыз төлемдері мұнда жазылмайды — олар «Қарыз» бөлімінен өзі алынады (${fmt(debtM)}).</div>
+    <div class="sub" style="margin-bottom:6px">Қарыз төлемі (${fmt(debtM)}) «Қарыз» бөлімінен өзі қосылады.</div>
     ${rows(S.fixed, 'fixed') || '<div class="empty">Шығын жазылмаған.</div>'}
     <button class="link" data-act="row-add" data-kind="fixed">${ico('plus')} Шығын қосу</button>
     <div class="total-row num"><span>Барлығы</span><span>${fmt(sum(S.fixed))}</span></div>
   </div>
 
-  <div class="sec-head"><h2>Сценарийлер</h2></div>
+  <div class="sec-head"><h2>Мақсатқа қашан жетесің</h2></div>
   <div class="scen">${scen}</div>
-  <div class="hint" style="margin-top:14px">Есеп болжам: бос қалған ақшаның бәрі мақсат әмиянына салынады деп алынды. Қазір жинағың: <b>${fmt(goalSaved())}</b>.</div>`;
+  <div class="hint" style="margin-top:14px">Бұл болжам: қалған ақшаның бәрін мақсатқа саласың деп есептелді. Қазір жиналғаны: <b>${fmt(goalSaved())}</b>.</div>`;
 }
 
 /* ── Төменгі парақ ── */
@@ -621,7 +637,7 @@ function sheetPay(id) {
 }
 
 function sheetAll() {
-  openSheet(`${head('Барлық операциялар')}${feedList(feed(), true)}`);
+  openSheet(`${head('Барлық операциялар')}${feedList(feed(), true, true)}`);
 }
 
 function sheetSettings() {
@@ -880,9 +896,15 @@ if (!handlePayLink()) render();
 /* ── Офлайн (Service Worker) ── */
 if ('serviceWorker' in navigator && location.protocol !== 'file:') {
   const hadCtrl = !!navigator.serviceWorker.controller;   // бірінші орнатуда қайта жүктемейміз
-  navigator.serviceWorker.register('sw.js').catch(() => {});
+  navigator.serviceWorker.register('sw.js').then(reg => {
+    // қосымша фоннан қайта ашылғанда жаңа нұсқаны тексереміз
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) reg.update().catch(() => {}); });
+  }).catch(() => {});
   let reloaded = false;
   navigator.serviceWorker.addEventListener('controllerchange', () => {
-    if (!hadCtrl || reloaded) return; reloaded = true; location.reload();
+    if (!hadCtrl || reloaded) return; reloaded = true;
+    const busy = () => !$('#sheet').hidden || /INPUT|SELECT|TEXTAREA/.test(document.activeElement.tagName);
+    const tryReload = () => busy() ? setTimeout(tryReload, 1500) : location.reload();
+    tryReload();
   });
 }
