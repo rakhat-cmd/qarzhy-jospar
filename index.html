@@ -26,7 +26,7 @@
   <style>html{background:#0E1430}
   /* Ашылу экраны: ақ фонда иконка, бағандары толқынданады (1,15 с). Жоғалуы таза CSS: скрипт құласа да жабылып қалмайды */
   #boot{display:none}
-  .boot #boot{position:fixed;inset:0;z-index:9999;display:grid;place-items:center;background:#fff;animation:boot-out .25s ease-out calc(900ms + var(--bd,0ms)) both}
+  .boot #boot{position:fixed;inset:0;z-index:9999;display:grid;place-items:center;background:#fff;pointer-events:none;animation:boot-out .25s ease-out calc(900ms + var(--bd,0ms)) both}
   #boot svg{width:96px;height:96px;animation:boot-icon .25s ease-out calc(900ms + var(--bd,0ms)) both}
   #boot .b{transform-box:fill-box;transform-origin:bottom;animation:boot-bar .65s cubic-bezier(.45,0,.2,1) var(--bd,0ms) both}
   #boot .b2{animation-delay:calc(110ms + var(--bd,0ms))}
@@ -44,6 +44,8 @@
     if(!t)sessionStorage.setItem('jinaq-boot',t=n);
     var e=n-t,r=document.documentElement;if(e<0||e>=1150)return;
     r.style.setProperty('--bd',-e+'ms');r.classList.add('boot');window.bootFade=t+900;
+    // Safari visibility:hidden кадрын қолданбайды: мөлдір экран батырмаларды жаппасын
+    setTimeout(function(){r.classList.remove('boot')},1200-e);
   }catch(_){}})();
   </script>
   <link rel="preload" href="app.js" as="script">
