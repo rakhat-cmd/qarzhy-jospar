@@ -194,16 +194,53 @@ function motion(app, first, same) {
     [...app.firstElementChild.children].slice(0, 8).forEach((el, k) => el.animate(
       [{ opacity: 0, transform: 'translateY(10px)' }, { opacity: 1, transform: 'none' }],
       { duration: 280, delay: 40 * k, easing: EASE, fill: 'backwards' }));
-  } else if (same && old && old.num !== now.num) roll(num, old.num);
+  } else if (same && old && old.num !== now.num) {
+    const go = () => { num.textContent = now.num; roll(num, old.num); };
+    if (landDelay) { num.textContent = old.num; setTimeout(go, landDelay); } else go();
+  }
   const sameBars = old && old.bars.length === now.bars.length;
   bars.forEach((b, k) => {
     const to = now.bars[k], from = old ? (sameBars ? old.bars[k] : to) : 0;
-    if (to && from !== to) b.animate([{ transform: `scaleX(${from / to})` }, { transform: 'none' }], { duration: 600, easing: EASE });
+    if (to && from !== to) b.animate([{ transform: `scaleX(${from / to})` }, { transform: 'none' }], { duration: 600, delay: landDelay, fill: 'backwards', easing: EASE });
   });
   if (!old) app.querySelectorAll('.donut [data-seg]').forEach(c => c.animate(
     [{ strokeDasharray: `0 ${c.dataset.seg}` }, { strokeDasharray: c.getAttribute('stroke-dasharray') }], { duration: 600, easing: EASE }));
   if (same && old) rows.filter(r => !old.rows.has(r.dataset.row)).slice(0, 3).forEach(r => r.animate(
-    [{ backgroundColor: 'rgba(91,140,255,.35)' }, { backgroundColor: 'rgba(91,140,255,0)' }], { duration: 900, easing: 'ease-out' }));
+    [{ backgroundColor: 'rgba(91,140,255,.35)' }, { backgroundColor: 'rgba(91,140,255,0)' }], { duration: 900, delay: landDelay, easing: 'ease-out' }));
+}
+
+/* Сома ұшып барып, өз орнына түседі; түскен сәтте сан өзгереді (landDelay) */
+const FLY = 480;
+let landDelay = 0;
+const calm = () => !document.body.animate || matchMedia('(prefers-reduced-motion: reduce)').matches;
+function saveFly(text, ...targets) {
+  const r = $('#amt').getBoundingClientRect();
+  const x0 = innerWidth / 2, y0 = Math.min(Math.max(r.top + r.height / 2, 80), innerHeight - 80);
+  closeSheet();
+  landDelay = calm() ? 0 : FLY - 60;
+  render();
+  landDelay = 0;
+  if (calm()) return false;
+  // экранда толық көрініп тұрған бірінші нысана; болмаса — басты сан
+  const visible = el => { if (!el) return false; const q = el.getBoundingClientRect(); return q.left >= 0 && q.right <= innerWidth && q.top >= 0 && q.bottom <= innerHeight; };
+  const to = [...targets, '.hero .big'].map(s => $(s)).find(visible);
+  if (!to) return false;
+  const q = to.getBoundingClientRect(), dx = q.left + q.width / 2 - x0, dy = q.top + q.height / 2 - y0;
+  const out = document.createElement('div');
+  out.className = 'fly'; out.setAttribute('role', 'status');
+  out.style.left = x0 + 'px'; out.style.top = y0 + 'px';
+  out.innerHTML = `<div><span class="num">${text}</span></div>`;
+  document.body.append(out);
+  const t = { duration: FLY, fill: 'forwards' };
+  // көлденеңі мен тігі бөлек жылдамдықпен қозғалады — жол доға болып шығады
+  out.animate([{ transform: 'none' }, { transform: `translateX(${dx}px)` }], { ...t, easing: 'cubic-bezier(.3,0,.7,1)' });
+  out.firstChild.animate([{ transform: 'none' }, { transform: 'translateY(-26px)', offset: .25, easing: 'cubic-bezier(.5,0,.75,.6)' }, { transform: `translateY(${dy}px)` }], t);
+  const fin = out.firstChild.firstChild.animate([{ transform: 'translate(-50%,-50%) scale(.9)', opacity: 0 }, { transform: 'translate(-50%,-50%) scale(1)', opacity: 1, offset: .15 }, { transform: 'translate(-50%,-50%) scale(.7)', opacity: 1, offset: .9 }, { transform: 'translate(-50%,-50%) scale(.5)', opacity: 0 }], t);
+  fin.onfinish = () => {
+    out.remove();
+    to.animate([{ transform: 'none' }, { transform: 'scale(1.05)' }, { transform: 'none' }], { duration: 240, easing: 'ease-out' });
+  };
+  return true;
 }
 
 /* Цифрлар айналады. old берілсе — тек өзгерген цифрлар, ескі мәнінен бастап */
@@ -419,7 +456,7 @@ function vDebt() {
     const base = (d.balance || 0) + paid;
     const pct = d.balance != null && base ? Math.round(paid / base * 100) : 0;
     const closed = d.balance != null && d.balance <= 0;
-    return `<div class="panel debt ${d.mfo ? 'mfo' : ''}">
+    return `<div class="panel debt ${d.mfo ? 'mfo' : ''}" data-debt="${d.id}">
       <div class="dh">
         <div class="ii">${ico('card')}</div>
         <div class="dt"><b>${esc(d.name)}${idx === 0 && !closed ? '<span class="prio">бірінші жап</span>' : ''}</b>
@@ -569,7 +606,7 @@ function sheetEntry(sign = 1, walletId) {
     const a = parseAmt($('#amt').value);
     if (!a) return fieldErr('#amt', 'Соманы жаз');
     S.entries.push({ id: uid(), walletId: wid, amount: a * sg, note: $('#note').value.trim(), date: $('#dt').value || today() });
-    save(); closeSheet(); render(); toast(sg > 0 ? `+${fmt(a)} салынды` : `−${fmt(a)} алынды`);
+    save(); if (!saveFly(fmtS(a * sg), `[data-act="wallet"][data-id="${wid}"]`)) toast(sg > 0 ? `+${fmt(a)} салынды` : `−${fmt(a)} алынды`);
   });
   $('#seg').onclick = e => { const b = e.target.closest('button'); if (!b) return; sg = Number(b.dataset.s); [...$('#seg').children].forEach(x => { x.classList.toggle('on', x === b); x.classList.toggle('minus', x === b && sg < 0); }); };
   $('#wpick').onclick = e => { const b = e.target.closest('button'); if (!b) return; wid = b.dataset.w; [...$('#wpick').children].forEach(x => x.classList.toggle('on', x === b)); };
@@ -587,10 +624,11 @@ function sheetSpend() {
     const a = parseAmt($('#amt').value);
     if (!a) return fieldErr('#amt', 'Соманы жаз');
     S.expenses.push({ id: uid(), cat, amount: a, note: $('#note').value.trim(), date: $('#dt').value || today() });
-    save(); closeSheet(); render();
+    save(); const flew = saveFly(fmtS(-a), tab === 'spend' ? '.hero .big' : '.tab[data-tab="spend"]');
     const t = today();
     const used = sum(S.expenses.filter(e => e.date === t && S.limit.cats.includes(e.cat)));
-    toast(S.limit.cats.includes(cat) && S.limit.daily && used > S.limit.daily ? `Лимиттен ${fmt(used - S.limit.daily)} асты` : `−${fmt(a)} жазылды`);
+    if (S.limit.cats.includes(cat) && S.limit.daily && used > S.limit.daily) toast(`Лимиттен ${fmt(used - S.limit.daily)} асты`);
+    else if (!flew) toast(`−${fmt(a)} жазылды`);
   });
   $('#cpick').onclick = e => { const b = e.target.closest('button'); if (!b) return; cat = b.dataset.c; [...$('#cpick').children].forEach(x => x.classList.toggle('on', x === b)); };
 }
@@ -671,8 +709,9 @@ function sheetPay(id) {
     const d = dd();
     S.payments.push({ id: uid(), debtId: d.id, amount: a, date: $('#dt').value || today() });
     if (d.balance != null) d.balance = Math.max(0, d.balance - a);
-    save(); closeSheet(); render();
-    toast(d.balance === 0 ? `${d.name} жабылды!` : `−${fmt(a)} төленді`);
+    save(); const flew = saveFly(fmtS(-a), `.debt[data-debt="${d.id}"] .ii`, tab === 'debt' ? '.hero .big' : '.tab[data-tab="debt"]');
+    if (d.balance === 0) toast(`${d.name} жабылды!`);
+    else if (!flew) toast(`−${fmt(a)} төленді`);
   });
   $('#dpick').onclick = e => { const b = e.target.closest('button'); if (!b) return; did = b.dataset.d; [...$('#dpick').children].forEach(x => x.classList.toggle('on', x === b)); $('#amt').value = nf.format(dd().monthly || 0); };
 }
