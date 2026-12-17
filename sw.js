@@ -1,5 +1,5 @@
 /* Нұсқаны әр деплойда көтер: браузер sw.js өзгергенін көріп, жаңа файлдарды фонда жүктейді */
-const CACHE = 'jinaq-v10';
+const CACHE = 'jinaq-v11';
 const SHELL = ['./', 'index.html', 'style.css', 'app.js', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png',
   'fonts/inter-latin.woff2', 'fonts/inter-cyrillic.woff2', 'fonts/inter-cyrillic-ext.woff2', 'fonts/inter-tenge.woff2'];
 
