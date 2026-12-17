@@ -167,31 +167,64 @@ function simulate(factor) {
 }
 
 /* ── Рендер ── */
-let shown = null;   // соңғы салынған бөлім
+let shown = null;        // соңғы салынған бөлім
+const seenTab = {};      // бөлімнің соңғы көрінген мәндері: {num, bars, rows}
 function render() {
   document.querySelectorAll('.tab').forEach(b => b.classList.toggle('on', b.dataset.tab === tab));
   const app = $('#app');
-  app.innerHTML = `<div class="view${shown === tab ? '' : ' enter'}">${({ home: vHome, spend: vSpend, debt: vDebt, plan: vPlan })[tab]()}</div>`;
-  if (shown === null) roll($('.hero .big .n'));
+  const first = shown === null;
+  app.innerHTML = `<div class="view${first || shown === tab ? '' : ' enter'}">${({ home: vHome, spend: vSpend, debt: vDebt, plan: vPlan })[tab]()}</div>`;
+  motion(app, first, shown === tab);
   shown = tab;
 }
 
-/* Қосымша ашылғанда басты санның цифрлары айналып шығады (бір рет) */
-function roll(el) {
-  if (!el || !el.animate || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+/* ── Қозғалыс ──
+   Қосымша ашылғанда: цифр айналады, блоктар кезекпен шығады.
+   Дерек өзгергенде: тек өзгерген цифр айналады, жолақ ескі мәннен жылжиды, жаңа жазба жарқ етеді.
+   Бөлім ауысқанда: ештеңе күттірмейді (күніне ондаған рет басылады). */
+const EASE = 'cubic-bezier(.23,1,.32,1)';
+function motion(app, first, same) {
+  const num = $('.hero .big .n'), bars = [...app.querySelectorAll('.bar > i')], rows = [...app.querySelectorAll('[data-row]')];
+  const old = seenTab[tab];
+  const now = { num: num.textContent, bars: bars.map(b => parseFloat(b.style.width) || 0), rows: new Set(rows.map(r => r.dataset.row)) };
+  seenTab[tab] = now;
+  if (!app.animate || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  if (first) {
+    roll(num);
+    [...app.firstElementChild.children].slice(0, 8).forEach((el, k) => el.animate(
+      [{ opacity: 0, transform: 'translateY(10px)' }, { opacity: 1, transform: 'none' }],
+      { duration: 280, delay: 40 * k, easing: EASE, fill: 'backwards' }));
+  } else if (same && old && old.num !== now.num) roll(num, old.num);
+  const sameBars = old && old.bars.length === now.bars.length;
+  bars.forEach((b, k) => {
+    const to = now.bars[k], from = old ? (sameBars ? old.bars[k] : to) : 0;
+    if (to && from !== to) b.animate([{ transform: `scaleX(${from / to})` }, { transform: 'none' }], { duration: 600, easing: EASE });
+  });
+  if (!old) app.querySelectorAll('.donut [data-seg]').forEach(c => c.animate(
+    [{ strokeDasharray: `0 ${c.dataset.seg}` }, { strokeDasharray: c.getAttribute('stroke-dasharray') }], { duration: 600, easing: EASE }));
+  if (same && old) rows.filter(r => !old.rows.has(r.dataset.row)).slice(0, 3).forEach(r => r.animate(
+    [{ backgroundColor: 'rgba(91,140,255,.35)' }, { backgroundColor: 'rgba(91,140,255,0)' }], { duration: 900, easing: 'ease-out' }));
+}
+
+/* Цифрлар айналады. old берілсе — тек өзгерген цифрлар, ескі мәнінен бастап */
+function roll(el, old) {
   const text = el.textContent;
   let k = 0, left = 0;
   el.setAttribute('aria-label', text); el.textContent = '';
-  for (const ch of text) {
-    if (!/\d/.test(ch)) { el.append(ch); continue; }
-    const box = document.createElement('span'), strip = document.createElement('span'), n = 10 + Number(ch);
+  [...text].forEach((ch, i) => {
+    const was = old === undefined ? null : old[old.length - (text.length - i)];
+    if (!/\d/.test(ch) || was === ch) { el.append(ch); return; }
+    const start = /\d/.test(was ?? '') ? Number(was) : 0;
+    const steps = old === undefined ? 10 + Number(ch) : (Number(ch) - start + 10) % 10 || 10;
+    const box = document.createElement('span'), strip = document.createElement('span');
     box.className = 'od'; box.setAttribute('aria-hidden', 'true');
-    for (let i = 0; i <= n; i++) { const d = document.createElement('i'); d.textContent = i % 10; strip.append(d); }
+    for (let s = 0; s <= steps; s++) { const d = document.createElement('i'); d.textContent = (start + s) % 10; strip.append(d); }
     box.append(strip); el.append(box); left++;
-    strip.animate([{ transform: 'translateY(0)' }, { transform: `translateY(-${n * 1.2}em)` }],
-      { duration: 700 + 70 * k++, easing: 'cubic-bezier(.23,1,.32,1)', fill: 'forwards' })
+    strip.animate([{ transform: 'translateY(0)' }, { transform: `translateY(-${steps * 1.2}em)` }],
+      { duration: (old === undefined ? 700 : 450) + 60 * k++, easing: EASE, fill: 'forwards' })
       .onfinish = () => { if (!--left) { el.textContent = text; el.removeAttribute('aria-label'); } };
-  }
+  });
+  if (!left) { el.textContent = text; el.removeAttribute('aria-label'); }
 }
 
 function topBar(title) {
@@ -270,7 +303,7 @@ function feedList(items, withDel, byDay) {
     return `<div class="day"><span>${dLabel(x.date)}</span><span class="num">${fmtS(sum(items.filter(i => i.date === x.date)))}</span></div>`;
   };
   return `<div class="list">${items.map(x => `${dayHead(x)}
-    <div class="item">
+    <div class="item" data-row="${x.k + x.id}">
       <div class="ii">${ico(x.icon)}</div>
       <div class="it"><b>${esc(x.title)}</b><span>${esc(x.sub)}${byDay ? '' : ' · ' + dLabel(x.date)}</span></div>
       <div class="ia num ${x.k === 'e' && x.amount >= 0 ? 'pos' : 'neg'}">${fmtS(x.amount)}</div>
@@ -320,7 +353,7 @@ function donut(parts) {
   let off = 0;
   const segs = parts.map(p => {
     const len = p.v / total * C;
-    const s = `<circle r="${R}" cx="66" cy="66" stroke="${p.color}" stroke-width="18" stroke-dasharray="${Math.max(0, len - 2)} ${C}" stroke-dashoffset="${-off}" transform="rotate(-90 66 66)"/>`;
+    const s = `<circle data-seg="${C}" r="${R}" cx="66" cy="66" stroke="${p.color}" stroke-width="18" stroke-dasharray="${Math.max(0, len - 2)} ${C}" stroke-dashoffset="${-off}" transform="rotate(-90 66 66)"/>`;
     off += len; return s;
   }).join('');
   return `<div class="donut"><svg viewBox="0 0 132 132" role="img" aria-label="Санаттар бойынша шығын">
