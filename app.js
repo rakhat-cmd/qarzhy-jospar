@@ -430,7 +430,7 @@ function vPlan() {
       <input class="name" type="text" value="${esc(x.name)}" data-edit="${kind}" data-id="${x.id}" data-f="name" aria-label="Атауы">
       ${kind === 'income' ? `<button class="toggle-mini ${x.unsure ? 'on' : ''}" data-act="unsure" data-id="${x.id}" title="Ай сайын түсетіні белгісіз">${x.unsure ? 'тұрақсыз' : 'тұрақты'}</button>` : ''}
       <input class="amt num" type="text" inputmode="numeric" value="${nf.format(x.amount || 0)}" data-edit="${kind}" data-id="${x.id}" data-f="amount" aria-label="Сома">
-      <button class="del" data-act="row-del" data-kind="${kind}" data-id="${x.id}" aria-label="Өшіру" style="background:none;border:0;color:var(--faint);width:36px;height:36px;cursor:pointer">${ico('x')}</button>
+      <button class="del" data-act="row-del" data-kind="${kind}" data-id="${x.id}" aria-label="Өшіру" style="background:none;border:0;color:var(--faint);width:44px;height:44px;margin-right:-10px;flex:none;cursor:pointer">${ico('x')}</button>
     </div>`).join('');
   const debtM = sum(S.debts.filter(d => d.balance == null || d.balance > 0), d => d.monthly);
   const planFree = sum(S.income) - sum(S.fixed) - debtM;
@@ -493,20 +493,28 @@ function openSheet(html, onSave) {
   const sh = $('#sheet'), bd = $('#backdrop');
   sh.innerHTML = `<div class="grab"></div>${html}`;
   sheetOnSave = onSave || null;
+  if (!history.state?.sheet) history.pushState({ sheet: 1 }, '');   // «Артқа» парақты жабады, қосымшадан шығармайды
   sh.hidden = false; bd.hidden = false;
   requestAnimationFrame(() => { sh.classList.add('show'); bd.classList.add('show'); });
   const f = sh.querySelector('[autofocus]');
   if (f) setTimeout(() => f.focus(), 250);
 }
-function closeSheet() {
+function closeSheet(keepState) {
   const sh = $('#sheet'), bd = $('#backdrop');
   sh.classList.remove('show'); bd.classList.remove('show');
-  setTimeout(() => { sh.hidden = true; bd.hidden = true; sh.innerHTML = ''; }, 300);
+  setTimeout(() => { sh.hidden = true; bd.hidden = true; sh.innerHTML = ''; }, 200);
   sheetOnSave = null;
+  if (keepState !== true && history.state?.sheet) history.back();
 }
 function head(t) { return `<div class="sh-head"><h3>${t}</h3><button class="icon-btn" style="background:rgba(255,255,255,.06);border-color:var(--line)" data-act="close" aria-label="Жабу">${ico('x')}</button></div>`; }
 function amountField(v = '') { return `<input class="amount-input num" id="amt" type="text" inputmode="numeric" placeholder="0" value="${v ? nf.format(v) : ''}" autofocus autocomplete="off"><div class="amount-cur">теңге</div>`; }
 function actions(saveTxt = 'Сақтау', extra = '') { return `<div class="actions">${extra}<button class="btn" data-act="save">${ico('check')} ${saveTxt}</button></div>`; }
+function fieldErr(sel, text) {
+  const el = $(sel), after = el.nextElementSibling?.classList.contains('amount-cur') ? el.nextElementSibling : el;
+  if (!after.nextElementSibling?.classList.contains('field-err')) after.insertAdjacentHTML('afterend', `<div class="field-err" role="alert">${text}</div>`);
+  el.focus();
+  el.addEventListener('input', () => $('.field-err')?.remove(), { once: true });
+}
 let toastT;
 function toast(t) {
   const el = $('#toast'); el.textContent = t; el.hidden = false;
@@ -526,7 +534,7 @@ function sheetEntry(sign = 1, walletId) {
     ${actions()}`;
   openSheet(draw(), () => {
     const a = parseAmt($('#amt').value);
-    if (!a) return toast('Соманы жаз');
+    if (!a) return fieldErr('#amt', 'Соманы жаз');
     S.entries.push({ id: uid(), walletId: wid, amount: a * sg, note: $('#note').value.trim(), date: $('#dt').value || today() });
     save(); closeSheet(); render(); toast(sg > 0 ? `+${fmt(a)} салынды` : `−${fmt(a)} алынды`);
   });
@@ -544,7 +552,7 @@ function sheetSpend() {
     <label for="dt">Күні</label><input type="date" id="dt" value="${today()}">
     ${actions()}`, () => {
     const a = parseAmt($('#amt').value);
-    if (!a) return toast('Соманы жаз');
+    if (!a) return fieldErr('#amt', 'Соманы жаз');
     S.expenses.push({ id: uid(), cat, amount: a, note: $('#note').value.trim(), date: $('#dt').value || today() });
     save(); closeSheet(); render();
     const t = today();
@@ -566,11 +574,11 @@ function sheetWallet(id) {
   })();
   openSheet(`${head(isNew ? 'Жаңа әмиян' : esc(cur.name))}
     ${hist}
-    <label for="wn">Атауы</label><input type="text" id="wn" value="${esc(cur.name)}" placeholder="мыс. Операция қоры" ${isNew ? 'autofocus' : ''}>
+    <label for="wn">Атауы</label><input type="text" id="wn" value="${esc(cur.name)}" placeholder="мыс. Үйге жинақ" ${isNew ? 'autofocus' : ''}>
     <label class="switch">Мақсатқа есептелсін<input type="checkbox" id="wg" ${cur.goal ? 'checked' : ''}></label>
     ${actions('Сақтау', isNew || S.wallets.length < 2 ? '' : `<button class="btn danger" data-act="wallet-del" data-id="${id}">${ico('trash')}</button>`)}`, () => {
     const n = $('#wn').value.trim();
-    if (!n) return toast('Атын жаз');
+    if (!n) return fieldErr('#wn', 'Атын жаз');
     cur.name = n; cur.goal = $('#wg').checked;
     if (isNew) S.wallets.push(cur);
     save(); closeSheet(); render(); toast('Сақталды');
@@ -580,7 +588,7 @@ function sheetWallet(id) {
 function sheetGoal() {
   const g = S.goal;
   openSheet(`${head('Мақсат')}
-    <label for="gn">Атауы</label><input type="text" id="gn" value="${esc(g.name)}" placeholder="мыс. Операция">
+    <label for="gn">Атауы</label><input type="text" id="gn" value="${esc(g.name)}" placeholder="мыс. Көлік алу">
     <label for="amt">Қанша керек</label>${amountField(g.target)}
     <label for="gd">Қай күнге дейін</label><input type="date" id="gd" value="${esc(g.deadline)}">
     <div class="sub small" style="margin-top:10px">Жиналған сома «Мақсатқа» белгісі бар әмияндардан өзі есептеледі.</div>
@@ -604,7 +612,7 @@ function sheetDebt(id) {
     <label for="dr">Жылдық мөлшерлеме, % (міндетті емес)</label><input type="number" inputmode="decimal" id="dr" value="${cur.rate || ''}" min="0" step="0.1">
     ${actions('Сақтау', isNew ? '' : `<button class="btn danger" data-act="debt-del" data-id="${cur.id}">${ico('trash')}</button>`)}`, () => {
     const n = $('#dn').value.trim();
-    if (!n) return toast('Атын жаз');
+    if (!n) return fieldErr('#dn', 'Атын жаз');
     const bv = $('#db').value.trim();
     cur.name = n; cur.mfo = $('#dm').checked;
     cur.balance = bv === '' ? null : parseAmt(bv);
@@ -626,7 +634,7 @@ function sheetPay(id) {
     <label for="dt">Күні</label><input type="date" id="dt" value="${today()}">
     ${actions('Төледім')}`, () => {
     const a = parseAmt($('#amt').value);
-    if (!a) return toast('Соманы жаз');
+    if (!a) return fieldErr('#amt', 'Соманы жаз');
     const d = dd();
     S.payments.push({ id: uid(), debtId: d.id, amount: a, date: $('#dt').value || today() });
     if (d.balance != null) d.balance = Math.max(0, d.balance - a);
@@ -854,9 +862,10 @@ document.addEventListener('click', e => {
 });
 function swapSheet(fn) {
   if ($('#sheet').hidden) return fn();
-  closeSheet(); setTimeout(fn, 310);
+  closeSheet(true); setTimeout(fn, 210);
 }
-$('#backdrop').addEventListener('click', closeSheet);
+$('#backdrop').addEventListener('click', () => closeSheet());
+window.addEventListener('popstate', () => { if (!history.state?.sheet && !$('#sheet').hidden) closeSheet(true); });
 document.addEventListener('keydown', e => {
   if (e.key === 'Escape' && !$('#sheet').hidden) closeSheet();
   if (e.key === 'Enter' && !$('#sheet').hidden && e.target.tagName === 'INPUT' && sheetOnSave) { e.preventDefault(); sheetOnSave(); }
@@ -891,6 +900,7 @@ document.addEventListener('change', e => {
 function go(t) { tab = t; history.replaceState(null, '', '#' + t); window.scrollTo({ top: 0 }); render(); }
 window.addEventListener('hashchange', () => { if (handlePayLink()) return; const t = location.hash.slice(1); if (t && t !== tab && ['home', 'spend', 'debt', 'plan'].includes(t)) { tab = t; render(); } });
 
+if (history.state?.sheet) history.replaceState(null, '');   // парақ ашық тұрғанда қайта жүктелсе
 if (!handlePayLink()) render();
 
 /* ── Офлайн (Service Worker) ── */
