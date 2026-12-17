@@ -23,13 +23,36 @@
   <link rel="apple-touch-startup-image" media="(device-width:428px) and (device-height:926px) and (-webkit-device-pixel-ratio:3) and (orientation:portrait)" href="splash/1284x2778.png">
   <link rel="apple-touch-startup-image" media="(device-width:430px) and (device-height:932px) and (-webkit-device-pixel-ratio:3) and (orientation:portrait)" href="splash/1290x2796.png">
   <link rel="apple-touch-startup-image" media="(device-width:440px) and (device-height:956px) and (-webkit-device-pixel-ratio:3) and (orientation:portrait)" href="splash/1320x2868.png">
-  <style>html{background:#0E1430}</style>
+  <style>html{background:#0E1430}
+  /* Ашылу экраны: ақ фонда иконка, бағандары толқынданады (1,15 с). Жоғалуы таза CSS: скрипт құласа да жабылып қалмайды */
+  #boot{display:none}
+  .boot #boot{position:fixed;inset:0;z-index:9999;display:grid;place-items:center;background:#fff;animation:boot-out .25s ease-out calc(900ms + var(--bd,0ms)) both}
+  #boot svg{width:96px;height:96px;animation:boot-icon .25s ease-out calc(900ms + var(--bd,0ms)) both}
+  #boot .b{transform-box:fill-box;transform-origin:bottom;animation:boot-bar .65s cubic-bezier(.45,0,.2,1) var(--bd,0ms) both}
+  #boot .b2{animation-delay:calc(110ms + var(--bd,0ms))}
+  #boot .b3{animation-delay:calc(220ms + var(--bd,0ms))}
+  @keyframes boot-bar{40%{transform:scaleY(.25)}}
+  @keyframes boot-icon{to{transform:scale(1.08)}}
+  @keyframes boot-out{to{opacity:0;visibility:hidden}}
+  </style>
+  <script>
+  // Тек жаңа ашылғанда бір рет; ашылу кезінде бет жаңарса, анимация тоқтаған жерінен жалғасады.
+  // Төлем сілтемесімен ашылса шықпайды: ол жерде күттірмейміз.
+  (function(){try{
+    if(matchMedia('(prefers-reduced-motion:reduce)').matches||!/^(#(home|spend|debt|plan))?$/.test(location.hash))return;
+    var n=Date.now(),t=Number(sessionStorage.getItem('jinaq-boot'));
+    if(!t)sessionStorage.setItem('jinaq-boot',t=n);
+    var e=n-t,r=document.documentElement;if(e<0||e>=1150)return;
+    r.style.setProperty('--bd',-e+'ms');r.classList.add('boot');window.bootFade=t+900;
+  }catch(_){}})();
+  </script>
   <link rel="preload" href="app.js" as="script">
   <link rel="preload" href="fonts/inter-cyrillic.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="preload" href="fonts/inter-latin.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
+  <div id="boot" aria-hidden="true"><svg viewBox="0 0 512 512"><defs><linearGradient id="boot-g" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#6E9BFF"/><stop offset="1" stop-color="#1C2C78"/></linearGradient></defs><rect width="512" height="512" rx="115" fill="url(#boot-g)"/><rect x="113" y="162" width="287" height="189" rx="36" fill="#F1F5FF"/><rect x="113" y="203" width="287" height="34" fill="#5B8CFF"/><g fill="#4ADE9B"><rect class="b" x="147" y="282" width="20" height="35" rx="6"/><rect class="b b2" x="179" y="263" width="20" height="54" rx="6"/><rect class="b b3" x="210" y="245" width="20" height="72" rx="6"/></g></svg></div>
   <main id="app" class="app"></main>
 
   <nav class="tabbar" aria-label="Бөлімдер">

@@ -189,11 +189,13 @@ function motion(app, first, same) {
   const now = { num: num.textContent, bars: bars.map(b => parseFloat(b.style.width) || 0), rows: new Set(rows.map(r => r.dataset.row)) };
   seenTab[tab] = now;
   if (!app.animate || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  // ашылу экраны тұрса, қозғалыс ол жабыла бастағанда басталады
+  const wait = first ? Math.max(0, (window.bootFade || 0) - Date.now()) : 0;
   if (first) {
-    roll(num);
+    if (wait) setTimeout(() => roll(num), wait); else roll(num);
     [...app.firstElementChild.children].slice(0, 8).forEach((el, k) => el.animate(
       [{ opacity: 0, transform: 'translateY(10px)' }, { opacity: 1, transform: 'none' }],
-      { duration: 280, delay: 40 * k, easing: EASE, fill: 'backwards' }));
+      { duration: 280, delay: wait + 40 * k, easing: EASE, fill: 'backwards' }));
   } else if (same && old && old.num !== now.num) {
     const go = () => { num.textContent = now.num; roll(num, old.num); };
     if (landDelay) { num.textContent = old.num; setTimeout(go, landDelay); } else go();
@@ -201,10 +203,10 @@ function motion(app, first, same) {
   const sameBars = old && old.bars.length === now.bars.length;
   bars.forEach((b, k) => {
     const to = now.bars[k], from = old ? (sameBars ? old.bars[k] : to) : 0;
-    if (to && from !== to) b.animate([{ transform: `scaleX(${from / to})` }, { transform: 'none' }], { duration: 600, delay: landDelay, fill: 'backwards', easing: EASE });
+    if (to && from !== to) b.animate([{ transform: `scaleX(${from / to})` }, { transform: 'none' }], { duration: 600, delay: wait + landDelay, fill: 'backwards', easing: EASE });
   });
   if (!old) app.querySelectorAll('.donut [data-seg]').forEach(c => c.animate(
-    [{ strokeDasharray: `0 ${c.dataset.seg}` }, { strokeDasharray: c.getAttribute('stroke-dasharray') }], { duration: 600, easing: EASE }));
+    [{ strokeDasharray: `0 ${c.dataset.seg}` }, { strokeDasharray: c.getAttribute('stroke-dasharray') }], { duration: 600, delay: wait, fill: 'backwards', easing: EASE }));
   if (same && old) rows.filter(r => !old.rows.has(r.dataset.row)).slice(0, 3).forEach(r => r.animate(
     [{ backgroundColor: 'rgba(91,140,255,.35)' }, { backgroundColor: 'rgba(91,140,255,0)' }], { duration: 900, delay: landDelay, easing: 'ease-out' }));
 }
