@@ -381,9 +381,9 @@ table.sched td.done { color: var(--green); font-weight: 800; }
   position: fixed; left: 50%; bottom: calc(96px + var(--safe-b)); z-index: 40;
   transform: translate(-50%, 8px); opacity: 0;
   background: #F4F7FF; color: #0B1330; font-weight: 800; font-size: 14.5px;
-  padding: 11px 18px; border-radius: 999px; box-shadow: 0 10px 30px -8px rgba(0,0,0,.5);
+  padding: 11px 18px; border-radius: 22px; box-shadow: 0 10px 30px -8px rgba(0,0,0,.5);
   transition: transform 200ms var(--ease-out), opacity 200ms var(--ease-out);
-  white-space: nowrap;
+  width: max-content; max-width: calc(100vw - 32px); text-align: center;
 }
 .toast.show { transform: translate(-50%, 0); opacity: 1; }
 

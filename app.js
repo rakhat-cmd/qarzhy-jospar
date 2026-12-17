@@ -35,21 +35,26 @@ function blank() {
   };
 }
 
+let lastRaw = null;   // сақтауыштың біз білетін соңғы мәні
+let lost = null;      // оқылмай қалған шикі дерек: бар болса, үстіне ештеңе жазылмайды (rescue)
 let S = load();
 let tab = (location.hash || '#home').slice(1);
 if (!['home', 'spend', 'debt', 'plan'].includes(tab)) tab = 'home';
 
 function load() {
+  let raw = null; lost = null;
   try {
-    const raw = localStorage.getItem(KEY);
-    if (!raw) return blank();
-    return normalize(JSON.parse(raw));
-  } catch (e) { return blank(); }
+    lastRaw = raw = localStorage.getItem(KEY);
+    return raw ? normalize(JSON.parse(raw)) : blank();
+  } catch (e) { lost = raw; return blank(); }
 }
 function normalize(d) {
   const b = blank();
   const o = Object.assign(b, d || {});
+  o.name = String(o.name ?? '');
   o.goal = Object.assign(blank().goal, o.goal || {});
+  o.goal.target = Number(o.goal.target) || 0;
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(o.goal.deadline)) o.goal.deadline = '';
   o.limit = Object.assign(blank().limit, o.limit || {});
   for (const k of ['wallets', 'entries', 'expenses', 'payments', 'debts', 'income', 'fixed', 'seen']) if (!Array.isArray(o[k])) o[k] = [];
   // Бұзық көшірме қосымшаны құлатпасын: жарамсыз жазба алынады, жетпейтін өріс толтырылады.
@@ -72,7 +77,24 @@ function normalize(d) {
   if (!o.wallets.length) o.wallets = blank().wallets;
   return o;
 }
-function save() { localStorage.setItem(KEY, JSON.stringify(S)); }
+/* Телефон жады толса не браузер сақтауға рұқсат бермесе: соңғы сақталған күйге қайтып, анық айтамыз.
+   Қате әдейі жоғары лақтырылады: шақырған жер «Сақталды» деп жалғастырмасын. */
+function save() {
+  if (lost !== null) return;
+  const raw = JSON.stringify(S);
+  try { localStorage.setItem(KEY, raw); lastRaw = raw; } catch (e) {
+    S = load(); closeSheet(); render();
+    toast('Сақталмады: телефон жады толы. Баптаудан көшірме жүктеп ал', 6000);
+    throw e;
+  }
+}
+/* Қосымша екі жерде ашық тұрса, екіншісінде жазылғанды аламыз (әйтпесе соңғы сақтаған біріншісін өшіреді) */
+function sync() {
+  let raw;
+  try { raw = localStorage.getItem(KEY); } catch (e) { return false; }
+  if (raw === lastRaw) return false;
+  S = load(); return true;
+}
 
 /* ── Көмекшілер ── */
 const $ = (s, r = document) => r.querySelector(s);
@@ -85,7 +107,7 @@ const ico = (n, cls = '') => `<svg class="${cls}"><use href="#i-${n}"/></svg>`;
 const sum = (a, f = x => x.amount) => a.reduce((s, x) => s + (Number(f(x)) || 0), 0);
 // «3 500,00 ₸» → 3500: соңындағы тиын алынады. Шегі — 999 999 999 ₸ (одан ұзын сан экранға сыймайды)
 const parseAmt = v => Math.min(Number(String(v || '').replace(/[.,]\d{1,2}(?=\D*$)/, '').replace(/[^\d]/g, '')) || 0, 999999999);
-function today() { const d = new Date(); d.setMinutes(d.getMinutes() - d.getTimezoneOffset()); return d.toISOString().slice(0, 10); }
+function today(shift = 0) { const d = new Date(); d.setDate(d.getDate() + shift); d.setMinutes(d.getMinutes() - d.getTimezoneOffset()); return d.toISOString().slice(0, 10); }
 function dLabel(iso) {
   if (!iso) return '';
   const t = today();
@@ -116,8 +138,7 @@ const totalBal = () => sum(S.wallets, walletBal);
 const goalSaved = () => sum(S.wallets.filter(w => w.goal), walletBal);
 function goalPace() {
   // соңғы 30 күндегі мақсат әмияндарына таза түсім
-  const from = new Date(); from.setDate(from.getDate() - 30);
-  const f = from.toISOString().slice(0, 10);
+  const f = today(-30);
   const ids = new Set(S.wallets.filter(w => w.goal).map(w => w.id));
   return sum(S.entries.filter(e => ids.has(e.walletId) && e.date >= f));
 }
@@ -132,7 +153,7 @@ function debtOrder() {
   return [...S.debts].sort((a, b) => (b.mfo - a.mfo) || ((b.rate || 0) - (a.rate || 0)) || ((a.balance ?? 1e12) - (b.balance ?? 1e12)));
 }
 /* Қарыз кестесі: «қар кесегі» — жабылған қарыздың төлемі келесі кезектегіге ауысады */
-function debtSchedule(maxMonths = 48) {
+function debtSchedule(maxMonths = 60) {   // simulate() 60 ай қарайды: қысқа болса, ұзақ несие «жабылды» болып шығады
   const known = debtOrder().filter(d => d.balance != null && d.balance > 0);
   const budget = sum(S.debts.filter(d => d.balance == null || d.balance > 0), d => d.monthly);
   const bal = Object.fromEntries(known.map(d => [d.id, d.balance]));
@@ -185,8 +206,38 @@ function simulate(factor) {
 
 /* ── Рендер ── */
 let shown = null;        // соңғы салынған бөлім
+let drawnDay = '';       // қай күнге салынған: түн ауса, «бүгін» қайта есептеледі
 const seenTab = {};      // бөлімнің соңғы көрінген мәндері: {num, bars, rows}
 function render() {
+  if (lost !== null) return rescue();
+  try { draw(); } catch (e) { console.error(e); rescue(); }
+}
+/* Дерек оқылмаса не бет құласа, бос экранның орнына осы шығады. Телефондағы жазбаға тимейді. */
+function rescue() {
+  drawnDay = today();
+  $('#app').innerHTML = `<div class="top"><h1>Жинақ</h1></div>
+    <div class="panel" style="margin-top:24px"><h3>Бет ашылмады</h3>
+      <div class="sub">Жазбаларың телефонда тұр, өшкен жоқ. Алдымен көшірмесін жүктеп ал, сосын қайта ашып көр.</div>
+      <div style="display:grid;grid-template-columns:minmax(0,1fr);gap:10px;margin-top:16px">
+        <button class="btn" data-act="rescue-save">Көшірме жүктеу</button>
+        <button class="btn ghost" data-act="reload">Қайта ашу</button>
+        <label class="btn ghost">Көшірмеден қалпына келтіру<input type="file" id="rimp" accept=".json,application/json" hidden></label>
+        <button class="btn danger" data-act="reset">Бәрін өшіріп, таза бастау</button>
+      </div></div>`;
+  $('#rimp').onchange = e => readFile(e.target, importText);
+}
+/* Жоспарда сан өзгергенде бүкіл бетті ауыстырмаймыз: әйтпесе келесі өріс пен батырмаға басу жоғалады */
+function refreshPlan() {
+  if (tab !== 'plan' || !$('#app .scen')) return render();
+  const t = document.createElement('template'); t.innerHTML = vPlan();
+  for (const s of ['.hero', '.total-row', '.scen']) {
+    const next = t.content.querySelectorAll(s);
+    $('#app').querySelectorAll(s).forEach((el, i) => next[i] && el.replaceWith(next[i]));
+  }
+  seenTab.plan.num = $('.hero .big .n').textContent;
+}
+function draw() {
+  drawnDay = today();
   document.querySelectorAll('.tab').forEach(b => b.classList.toggle('on', b.dataset.tab === tab));
   const app = $('#app');
   const first = shown === null;
@@ -347,24 +398,26 @@ function feed(limit) {
     ...S.entries.map(e => ({ k: 'e', id: e.id, date: e.date, amount: e.amount, title: e.note || (e.amount >= 0 ? 'Салдым' : 'Алдым'), sub: wName(e.walletId), icon: 'wallet' })),
     ...S.expenses.map(e => ({ k: 'x', id: e.id, date: e.date, amount: -e.amount, title: e.note || (CATS[e.cat] || CATS.other).name, sub: (e.src === 'wallet' ? 'Wallet · ' : '') + (CATS[e.cat] || CATS.other).name, icon: (CATS[e.cat] || CATS.other).icon })),
     ...S.payments.map(p => ({ k: 'p', id: p.id, date: p.date, amount: -p.amount, title: dName(p.debtId) + ' — төлем', sub: 'Қарыз', icon: 'card' })),
-  ].sort((a, b) => (b.date || '').localeCompare(a.date || '') || 0);
+  ].sort((a, b) => (b.date > a.date) - (b.date < a.date));
   return limit ? all.slice(0, limit) : all;
 }
-function feedList(items, withDel, byDay) {
+function feedList(items, withDel, byDay, max = Infinity) {
   if (!items.length) return `<div class="empty">Әзірге ештеңе жоқ. Төмендегі батырмалармен бірінші жазбаңды қос.</div>`;
   let day = null;
+  const daySum = {};
+  if (byDay) for (const x of items) daySum[x.date] = (daySum[x.date] || 0) + x.amount;
   const dayHead = x => {
     if (!byDay || x.date === day) return '';
     day = x.date;
-    return `<div class="day"><span>${dLabel(x.date)}</span><span class="num">${fmtS(sum(items.filter(i => i.date === x.date)))}</span></div>`;
+    return `<div class="day"><span>${dLabel(x.date)}</span><span class="num">${fmtS(daySum[x.date])}</span></div>`;
   };
-  return `<div class="list">${items.map(x => `${dayHead(x)}
+  return `<div class="list">${items.slice(0, max).map(x => `${dayHead(x)}
     <div class="item" data-row="${x.k + x.id}">
       <div class="ii">${ico(x.icon)}</div>
       <div class="it"><b>${esc(x.title)}</b><span>${esc(x.sub)}${byDay ? '' : ' · ' + dLabel(x.date)}</span></div>
       <div class="ia num ${x.k === 'e' && x.amount >= 0 ? 'pos' : 'neg'}">${fmtS(x.amount)}</div>
       ${withDel ? `<button class="del" data-act="del" data-k="${x.k}" data-id="${x.id}" aria-label="Өшіру">${ico('trash')}</button>` : ''}
-    </div>`).join('')}</div>`;
+    </div>`).join('')}</div>${items.length > max ? `<button class="btn ghost block" style="margin-top:12px" data-act="more">Тағы көрсету (${items.length - max})</button>` : ''}`;
 }
 
 function vHome() {
@@ -375,7 +428,7 @@ function vHome() {
     return `<button class="wcard h${(w.hue || 0) % HUES}" data-act="wallet" data-id="${w.id}">
       ${w.goal ? '<span class="tag">Мақсатқа</span>' : ''}
       <span class="w-name">${esc(w.name)}</span>
-      <span class="w-bal num">${fmt(b)}</span>
+      <span class="w-bal num"${fmt(b).length > 11 ? ` style="font-size:${fmt(b).length > 14 ? 14 : 17}px"` : ''}>${fmt(b)}</span>
       <span class="w-foot">${n} жазба</span>
     </button>`;
   }).join('');
@@ -430,8 +483,8 @@ function vSpend() {
   const mTotal = sum(month);
   const limCats = S.limit.cats.map(c => (CATS[c] || {}).name).filter(Boolean).join(' + ').toLowerCase();
   // соңғы 7 күннің орташасы (лимит санаттары)
-  const w7 = new Date(); w7.setDate(w7.getDate() - 6);
-  const avg7 = sum(S.expenses.filter(e => e.date >= w7.toISOString().slice(0, 10) && S.limit.cats.includes(e.cat))) / 7;
+  const w7 = today(-6);
+  const avg7 = sum(S.expenses.filter(e => e.date >= w7 && S.limit.cats.includes(e.cat))) / 7;
   const all = feed().filter(x => x.k === 'x');
   // соңғы 30 шығын; соңғы күн жартылай кесілмесін (әйтпесе күн сомасы қате шығады)
   const items = all.filter((x, i) => i < 30 || x.date === all[29].date);
@@ -486,7 +539,7 @@ function vDebt() {
       <div class="grid3 num">
         <div><span>Қалдық</span><b>${fmt(d.balance)}</b></div>
         <div><span>Айына</span><b>${fmt(d.monthly)}</b></div>
-        <div><span>Жабылады</span><b>${closed ? '✓' : at ? MONTHS[at.m].slice(0, 3) + ' ' + String(at.y).slice(2) : '4+ жыл'}</b></div>
+        <div><span>Жабылады</span><b>${closed ? '✓' : at ? MONTHS[at.m].slice(0, 3) + ' ' + String(at.y).slice(2) : '5+ жыл'}</b></div>
       </div>`}
       ${closed ? '' : `<div class="btns">${d.balance == null ? `<button class="btn sm" data-act="debt-edit" data-id="${d.id}">Қалдығын жазу</button>` : ''}<button class="btn sm ${d.balance == null ? 'ghost' : ''}" data-act="pay" data-id="${d.id}">Төледім</button></div>`}
     </div>`;
@@ -578,17 +631,19 @@ function vPlan() {
 
 /* ── Төменгі парақ ── */
 let sheetOnSave = null;
+let sheetHist = null, histMax = 200;   // парақтағы тізім: өшіргенде қайта салынады, мыңдаған жазба бөліп көрсетіледі
+function drawHist() { const h = $('#hist'); if (h && sheetHist) h.innerHTML = sheetHist(); }
 let sheetOpen = false, closeT, backing = false;   // backing: history.back() жіберілді, popstate әлі келген жоқ
 function openSheet(html, onSave) {
   const sh = $('#sheet'), bd = $('#backdrop');
   clearTimeout(closeT); sheetOpen = true;          // жабылып жатқан парақтың таймері жаңасын өшірмесін
   sh.innerHTML = `<div class="grab"></div>${html}`;
-  sheetOnSave = onSave || null;
+  sheetOnSave = onSave || null; sheetHist = null; histMax = 200;
   if (!backing && !history.state?.sheet) history.pushState({ sheet: 1 }, '');   // «Артқа» парақты жабады, қосымшадан шығармайды
   sh.hidden = false; bd.hidden = false;
   requestAnimationFrame(() => { sh.classList.add('show'); bd.classList.add('show'); });
   const f = sh.querySelector('[autofocus]');
-  if (f) setTimeout(() => f.focus(), 250);
+  if (f) setTimeout(() => { if (!sh.contains(document.activeElement)) f.focus(); }, 250);
 }
 function closeSheet(keepState) {
   const sh = $('#sheet'), bd = $('#backdrop');
@@ -608,10 +663,16 @@ function fieldErr(sel, text) {
   el.addEventListener('input', () => $('.field-err')?.remove(), { once: true });
 }
 let toastT;
-function toast(t) {
-  const el = $('#toast'); el.textContent = t; el.hidden = false;
+function toast(t, ms = 1800) {
+  const el = $('#toast'); clearTimeout(toastT); el.textContent = t; el.hidden = false;
   requestAnimationFrame(() => el.classList.add('show'));
-  clearTimeout(toastT); toastT = setTimeout(() => { el.classList.remove('show'); setTimeout(() => el.hidden = true, 220); }, 1800);
+  toastT = setTimeout(() => { el.classList.remove('show'); toastT = setTimeout(() => el.hidden = true, 220); }, ms);
+}
+/* Таңдау бірден тазаланады: әйтпесе сол файлды екінші рет таңдағанда браузер үндемейді */
+function readFile(input, fn) {
+  const f = input.files[0]; if (!f) return;
+  const text = f.text(); input.value = '';
+  text.then(fn, () => toast('Файл оқылмады. Қайта таңдап көр', 4000));
 }
 
 function sheetEntry(sign = 1, walletId) {
@@ -659,12 +720,13 @@ function sheetWallet(id) {
   const w = S.wallets.find(x => x.id === id);
   const isNew = !w;
   const cur = w || { id: uid(), name: '', goal: false, hue: S.wallets.length % HUES };
-  const hist = isNew ? '' : (() => {
+  const list = () => {
     const items = S.entries.filter(e => e.walletId === id).sort((a, b) => b.date.localeCompare(a.date))
       .map(e => ({ k: 'e', id: e.id, date: e.date, amount: e.amount, title: e.note || (e.amount >= 0 ? 'Салдым' : 'Алдым'), sub: cur.name, icon: 'wallet' }));
-    return `<div class="actions" style="margin-top:4px"><button class="btn sm" data-act="in" data-w="${id}">${ico('plus')} Салдым</button><button class="btn sm ghost" data-act="out" data-w="${id}">${ico('minus')} Алдым</button></div>
-      <label>Тарих · ${fmt(walletBal(cur))}</label>${feedList(items, true)}`;
-  })();
+    return `<label>Тарих · ${fmt(walletBal(cur))}</label>${feedList(items, true, false, histMax)}`;
+  };
+  const hist = isNew ? '' : `<div class="actions" style="margin-top:4px"><button class="btn sm" data-act="in" data-w="${id}">${ico('plus')} Салдым</button><button class="btn sm ghost" data-act="out" data-w="${id}">${ico('minus')} Алдым</button></div>
+      <div id="hist">${list()}</div>`;
   openSheet(`${head(isNew ? 'Жаңа әмиян' : esc(cur.name))}
     ${hist}
     <label for="wn">Атауы</label><input type="text" id="wn" value="${esc(cur.name)}" placeholder="мыс. Үйге жинақ" ${isNew ? 'autofocus' : ''}>
@@ -672,10 +734,12 @@ function sheetWallet(id) {
     ${actions('Сақтау', isNew || S.wallets.length < 2 ? '' : `<button class="btn danger" data-act="wallet-del" data-id="${id}">${ico('trash')}</button>`)}`, () => {
     const n = $('#wn').value.trim();
     if (!n) return fieldErr('#wn', 'Атын жаз');
-    cur.name = n; cur.goal = $('#wg').checked;
-    if (isNew) S.wallets.push(cur);
+    const to = S.wallets.find(x => x.id === cur.id) || cur;   // парақ ашық тұрғанда S жаңаруы мүмкін (sync)
+    to.name = n; to.goal = $('#wg').checked;
+    if (!S.wallets.includes(to)) S.wallets.push(to);
     save(); closeSheet(); render(); toast('Сақталды');
   });
+  if (!isNew) sheetHist = list;
 }
 
 function sheetGoal() {
@@ -686,9 +750,7 @@ function sheetGoal() {
     <label for="gd">Қай күнге дейін</label><input type="date" id="gd" value="${esc(g.deadline)}">
     <div class="sub small" style="margin-top:10px">Жиналған сома «Мақсатқа» белгісі бар әмияндардан өзі есептеледі.</div>
     ${actions()}`, () => {
-    g.name = $('#gn').value.trim() || 'Мақсат';
-    g.target = parseAmt($('#amt').value);
-    g.deadline = $('#gd').value;
+    S.goal = { ...S.goal, name: $('#gn').value.trim() || 'Мақсат', target: parseAmt($('#amt').value), deadline: $('#gd').value };
     save(); closeSheet(); render(); toast('Мақсат сақталды');
   });
 }
@@ -707,11 +769,12 @@ function sheetDebt(id) {
     const n = $('#dn').value.trim();
     if (!n) return fieldErr('#dn', 'Атын жаз');
     const bv = $('#db').value.trim();
-    cur.name = n; cur.mfo = $('#dm').checked;
-    cur.balance = bv === '' ? null : parseAmt(bv);
-    cur.monthly = parseAmt($('#dmo').value);
-    cur.rate = Number($('#dr').value) || 0;
-    if (isNew) S.debts.push(cur);
+    const to = S.debts.find(x => x.id === cur.id) || cur;
+    to.name = n; to.mfo = $('#dm').checked;
+    to.balance = bv === '' ? null : parseAmt(bv);
+    to.monthly = parseAmt($('#dmo').value);
+    to.rate = Number($('#dr').value) || 0;
+    if (!S.debts.includes(to)) S.debts.push(to);
     save(); closeSheet(); render(); toast('Сақталды');
   });
 }
@@ -740,7 +803,10 @@ function sheetPay(id) {
 }
 
 function sheetAll() {
-  openSheet(`${head('Барлық операциялар')}${feedList(feed(), true, true)}`);
+  const list = () => feedList(feed(), true, true, histMax);
+  histMax = 200;
+  openSheet(`${head('Барлық операциялар')}<div id="hist">${list()}</div>`);
+  sheetHist = list;
 }
 
 function sheetSettings() {
@@ -766,10 +832,7 @@ function sheetSettings() {
     S.limit.daily = parseAmt($('#sl').value);
     save(); closeSheet(); render(); toast('Сақталды');
   });
-  $('#imp').onchange = e => {
-    const f = e.target.files[0]; if (!f) return;
-    f.text().then(importText);
-  };
+  $('#imp').onchange = e => readFile(e.target, importText);
 }
 function importText(txt) {
   let d;
@@ -777,10 +840,15 @@ function importText(txt) {
   if (!d || typeof d !== 'object' || d.v !== 1) return toast('Бұл Жинақ файлы емес');
   const hasData = S.entries.length || S.expenses.length || S.debts.length || S.income.length;
   if (hasData && !confirm('Қазіргі деректердің орнына жаңасы жазылады. Жалғастырайын ба?')) return;
-  S = normalize(d); save(); closeSheet(); render(); toast('Деректер жүктелді');
+  lost = null; S = normalize(d); save(); closeSheet(); render(); toast('Деректер жүктелді');
 }
-function exportData() {
-  const blob = new Blob([JSON.stringify(S, null, 1)], { type: 'application/json' });
+async function exportData(text = JSON.stringify(S, null, 1)) {
+  const blob = new File([text], `jinaq-${today()}.json`, { type: 'application/json' });
+  // iPhone-да үй экранынан ашылса, download файлды қосымшаның өз терезесінде ашып қоюы мүмкін (артқа жол жоқ),
+  // сондықтан «Бөлісу» терезесін ашамыз: одан «Файлдарға сақтау» таңдалады.
+  if (navigator.standalone && navigator.canShare?.({ files: [blob] })) {
+    try { await navigator.share({ files: [blob] }); return; } catch (e) { if (e.name === 'AbortError') return; }
+  }
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob); a.download = `jinaq-${today()}.json`;
   document.body.appendChild(a); a.click(); a.remove();
@@ -822,26 +890,27 @@ function parseWhen(v) {
   if (dm) return `${dm[3].length === 2 ? '20' + dm[3] : dm[3]}-${dm[2].padStart(2, '0')}-${dm[1].padStart(2, '0')}`;
   return today();
 }
-function walletAdd(when, amountRaw, merchant, keyRaw) {
+function walletAdd(when, amountRaw, merchant, keyRaw, had = new Set(S.seen)) {
   const amount = Math.abs(parseMoney(amountRaw));
   if (!amount) return null;
   const key = keyRaw || [when, amount, merchant].join('|');
-  if (S.seen.includes(key)) return null;
-  S.seen.push(key);
-  if (S.seen.length > 3000) S.seen = S.seen.slice(-3000);
+  if (had.has(key)) return null;
+  S.seen.push(key); had.add(key);
+  // Шек файлдағы жол санынан көп болуы керек: ескі кілт түсіп қалса, сол төлем қайта жазылады
+  if (S.seen.length > 20000) S.seen = S.seen.slice(-20000);
   const m = String(merchant || '').trim().slice(0, 80);
   const e = { id: uid(), cat: guessCat(m), amount, note: m || 'Wallet төлемі', date: parseWhen(when), src: 'wallet' };
   S.expenses.push(e);
   return e;
 }
 function importWalletText(txt) {
-  const added = [];
+  const added = [], had = new Set(S.seen);
   let skipped = 0;
   for (const raw of String(txt || '').split(/\r?\n/)) {
     const line = raw.trim();
     if (!line) continue;
     const [when, amt, ...rest] = line.split('|');
-    const e = walletAdd(when, amt, rest.join('|'), line);
+    const e = walletAdd(when, amt, rest.join('|'), line, had);
     if (e) added.push(e); else skipped++;
   }
   save(); render();
@@ -855,7 +924,7 @@ function handlePayLink() {
   const e = walletAdd(p.get('d') || new Date().toISOString(), p.get('a'), p.get('m'), p.get('t') ? 'link|' + p.get('t') : null);
   save();
   tab = 'spend'; history.replaceState(null, '', '#spend'); render();
-  if (e) sheetWalletReview([e]); else toast('Бұл төлем бұрын жазылған');
+  if (e) sheetWalletReview([e]); else toast(parseMoney(p.get('a')) ? 'Бұл төлем бұрын жазылған' : 'Төлемнің сомасы келмеді');
   return true;
 }
 function sheetWalletReview(list) {
@@ -886,7 +955,7 @@ function sheetWalletHelp() {
     <label class="btn block" style="margin:16px 0 0;color:#fff;font-size:15.5px">${ico('wallet')} Wallet файлын оқу<input type="file" id="wimp" accept=".txt,text/plain" hidden></label>
     <div class="actions"><button class="btn ghost" data-act="wallet-demo">Сынап көру (3 500 ₸)</button></div>
     <div class="sub small" style="margin-top:14px">Қосалқы жол (Safari-де ашылады): «Открыть URL» әрекетіне <code>${esc(base)}#pay?a=</code>Сумма<code>&m=</code>Продавец</div>`);
-  $('#wimp').onchange = e => { const f = e.target.files[0]; if (f) f.text().then(importWalletText); };
+  $('#wimp').onchange = e => readFile(e.target, importWalletText);
 }
 
 /* ── Оқиғалар ── */
@@ -933,11 +1002,13 @@ document.addEventListener('click', e => {
         S.payments = S.payments.filter(x => x.id !== id);
       }
       save(); render();
-      // ашық парақ болса — ішін жаңарт
-      const row = t.closest('.item'); if (row) row.remove();
+      drawHist();   // ашық парақ болса, тізімі мен күн сомасы бірге жаңарады
       toast('Өшірілді'); break;
     }
     case 'all': sheetAll(); break;
+    case 'more': histMax += 500; drawHist(); break;
+    case 'reload': location.reload(); break;
+    case 'rescue-save': exportData(localStorage.getItem(KEY) || '{}'); break;
     case 'settings': sheetSettings(); break;
     case 'export': exportData(); break;
     case 'wallet-help': swapSheet(sheetWalletHelp); break;
@@ -949,7 +1020,7 @@ document.addEventListener('click', e => {
     case 'reset':
       if (!confirm('Барлық деректер өшеді. Алдымен көшірме жүктедің бе?')) return;
       if (!confirm('Шынымен бәрін өшірейін бе?')) return;
-      S = blank(); save(); closeSheet(); render(); toast('Тазаланды'); break;
+      lost = null; S = blank(); save(); closeSheet(); render(); toast('Тазаланды'); break;
     case 'unsure': { const x = S.income.find(i => i.id === id); x.unsure = !x.unsure; save(); render(); break; }
     case 'row-add': { const k = t.dataset.kind; S[k].push({ id: uid(), name: k === 'income' ? 'Жаңа табыс' : 'Жаңа шығын', amount: 0, unsure: false }); save(); render(); break; }
     case 'row-del': { const k = t.dataset.kind, x = S[k].find(i => i.id === id); if (x?.amount && !confirm(`«${x.name}» жолын өшірейін бе?`)) return; S[k] = S[k].filter(x => x.id !== id); save(); render(); break; }
@@ -961,7 +1032,13 @@ function swapSheet(fn) {
 }
 $('#backdrop').addEventListener('click', () => closeSheet());
 window.addEventListener('popstate', () => {
-  if (backing) { backing = false; if (sheetOpen && !history.state?.sheet) history.pushState({ sheet: 1 }, ''); return; }
+  if (backing) {
+    backing = false;
+    // парақ жабылып жатқанда бөлім ауысса, «артқа» ескі бөлімнің мекенжайын қайтарады: қазіргісін қоямыз
+    if (location.hash.slice(1) !== tab) history.replaceState(history.state, '', '#' + tab);
+    if (sheetOpen && !history.state?.sheet) history.pushState({ sheet: 1 }, '');
+    return;
+  }
   if (!history.state?.sheet && sheetOpen) closeSheet(true);
 });
 document.addEventListener('keydown', e => {
@@ -972,10 +1049,22 @@ document.addEventListener('keydown', e => {
 // Сома өрісін жазып отырғанда бөліп көрсету: 1 234 567
 document.addEventListener('input', e => {
   const el = e.target;
-  if (el.id === 'amt' || el.id === 'db' || el.id === 'dmo' || el.id === 'sl') {
+  if (['amt', 'db', 'dmo', 'sl'].includes(el.id) || el.dataset.f === 'amount') {
+    // курсордың оң жағындағы цифр саны сақталады: санның ортасын түзегенде курсор соңына секірмейді
+    let right = el.value.slice(el.selectionStart).replace(/\D/g, '').length;
     const n = parseAmt(el.value); el.value = n ? nf.format(n) : '';
+    let p = el.value.length;
+    while (p > 0 && right > 0) if (/\d/.test(el.value[--p])) right--;
+    while (p > 0 && p < el.value.length && !/\d/.test(el.value[p - 1])) p--;
+    el.setSelectionRange(p, p);
   }
+  // Жоспар өрісі әр әріпте сақталады: жазып тұрып қосымшаны жауып тастаса да, жоғалмайды
+  if (el.dataset.edit) { planField(el); save(); }
 });
+function planField(el) {
+  const x = S[el.dataset.edit].find(i => i.id === el.dataset.id);
+  if (x) x[el.dataset.f] = el.dataset.f === 'amount' ? parseAmt(el.value) : el.value.trim();
+}
 // Жоспар өрістері — шыққанда сақтау; Wallet санатын ауыстыру
 document.addEventListener('change', e => {
   const el = e.target;
@@ -989,11 +1078,21 @@ document.addEventListener('change', e => {
     save(); render(); return;
   }
   if (!el.dataset.edit) return;
-  const x = S[el.dataset.edit].find(i => i.id === el.dataset.id);
-  if (!x) return;
-  x[el.dataset.f] = el.dataset.f === 'amount' ? parseAmt(el.value) : el.value.trim();
-  save(); render();
+  planField(el);
+  if (el.dataset.f === 'amount') el.value = nf.format(parseAmt(el.value));
+  save(); refreshPlan();
 });
+/* Қосымша телефонда күндеп ашық тұрады: қайта оралғанда күн ауысқанын және басқа терезедегі жазбаны ескереміз */
+function wake() {
+  if (document.hidden) return;
+  if (!sync() && drawnDay === today()) return;
+  if ($('#app').contains(document.activeElement) && document.activeElement.dataset.edit) refreshPlan(); else render();
+}
+document.addEventListener('visibilitychange', wake);
+window.addEventListener('pageshow', wake);
+window.addEventListener('storage', wake);
+setInterval(wake, 60000);
+if (matchMedia('(display-mode: standalone)').matches) navigator.storage?.persist?.().catch(() => {});   // жүйе деректі өздігінен тазаламасын
 
 function go(t) { tab = t; history.replaceState(null, '', '#' + t); window.scrollTo({ top: 0 }); render(); }
 window.addEventListener('hashchange', () => { if (handlePayLink()) return; const t = location.hash.slice(1); if (t && t !== tab && ['home', 'spend', 'debt', 'plan'].includes(t)) { tab = t; render(); } });
@@ -1011,7 +1110,7 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
   let reloaded = false;
   navigator.serviceWorker.addEventListener('controllerchange', () => {
     if (!hadCtrl || reloaded) return; reloaded = true;
-    const busy = () => !$('#sheet').hidden || /INPUT|SELECT|TEXTAREA/.test(document.activeElement.tagName);
+    const busy = () => !$('#sheet').hidden || /INPUT|SELECT|TEXTAREA/.test(document.activeElement?.tagName);
     const tryReload = () => busy() ? setTimeout(tryReload, 1500) : location.reload();
     tryReload();
   });
